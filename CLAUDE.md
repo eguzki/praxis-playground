@@ -116,6 +116,9 @@ Notes:
   services only), health-checks them, then runs `$GATEWAY_BIN` on the host **from
   `config/praxis/`** (so the policy `config_path` resolves), backgrounded with
   `.gateway-local.pid` + `gateway-local.log`, and waits on `:9901/healthy`.
+  Config selection: `PRAXIS_CONFIG` env override > `.env`'s `PRAXIS_CONFIG` >
+  `ratelimit-limitador.yaml` default; the file must exist in `config/praxis/`
+  (`PRAXIS_CONFIG=my-example.yaml make run-experimental`).
 - `stop`: kills the pidfile process and `docker compose stop`s the supporting services.
 
 ### Experimental-Ratelimit Build Process

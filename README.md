@@ -3,7 +3,8 @@
 A playground for building and testing the **Praxis AI gateway**. Supporting
 services run in Docker Compose; the gateway runs either as a released image in
 compose (**basic** build) or as a **host-compiled binary** (**experimental**
-build with `experimental-ratelimit`).
+build with `experimental-ratelimit`, optionally with a **local policy checkout**
+patched in).
 
 ## Overview
 
@@ -11,12 +12,15 @@ This playground lets you:
 
 - **Run the released gateway** (basic build, in compose) or **compile and run the
   experimental one on the host** (`experimental-ratelimit`)
+- **Compile the policy engine from your own policy checkout** and exercise
+  in-development policy changes through the real gateway
 - **Test the experimental request-count rate limiting** (PPE `ratelimit/limitador` plugin)
 
 ### What's Here
 
-- **Two builds**: a basic (released prebuilt image, run in compose) and an
-  experimental (host-compiled `experimental-ratelimit` binary, run on the host)
+- **Three builds**: a basic (released prebuilt image, run in compose), an
+  experimental (host-compiled `experimental-ratelimit` binary, run on the host),
+  and the same with a local policy checkout patched in
 - **Upstream mocks**: llm-d-inference-sim + MockServer (multi-provider LLM mocking)
 - **JWT test issuer**: Static RS256 tokens for tier-based testing
 - **Acceptance tests**: M1 + M5 validation for the experimental ratelimit plugin
@@ -64,7 +68,8 @@ suite. For the rate-limiting builds and their tests, see
 ```
 
 The **basic** gateway runs as a compose service; the **experimental** gateway is a
-host binary (built by `build/build-experimental.sh`, run by
+host binary (built by `build/build-experimental.sh` or
+`build/build-experimental-local-policy.sh`, run by
 `build/run-experimental.sh`). The three supporting services always run in compose
 and are reachable from the host on the ports shown.
 
@@ -83,7 +88,7 @@ There are **three builds**. Each has its own standalone build script that
 writes the matching runtime config into `.env`. Pick one, then run and test.
 
 | Build | Script | How it's built | Runs as | Runtime config |
-|-------|--------|----------------|---------|----------------|
+| ------- | -------- | ---------------- | --------- | ---------------- |
 | **Basic** (default) | `./build/build-basic.sh` | Pulls the **released, prebuilt image** at a pinned tag — no local compile | Compose service (`make deploy-gateway`) | `basic.yaml` (minimal proxy, only filters in the release) |
 | **Experimental** | `./build/build-experimental.sh` | **Compiles from source on the host** with `experimental-ratelimit` | Host binary (`make run-experimental`) | `ratelimit-limitador.yaml` + `ratelimit-policy.yaml` |
 | **Experimental, local policy** | `./build/build-experimental-local-policy.sh` | As experimental, but the `praxis-policy-*` crates are compiled from a **local policy checkout** via `[patch.crates-io]` | Host binary (`make run-experimental`) | `ratelimit-limitador.yaml` + `ratelimit-policy.yaml` |
@@ -118,16 +123,21 @@ make test                          # run the ratelimit acceptance tests
 make stop-experimental             # stop the gateway + the deps
 ```
 
-**What the build does**: builds `praxis-ai` from source (it pins core v0.8.0 ->
-policy v0.6.0 from crates.io, which ship the ratelimit/limitador plugin and its
-host wiring) and applies a thin overlay — `panic="unwind"` plus a
-`policy-experimental-ratelimit` feature passthrough. No vendoring. It writes
+**What the build does**: clones `praxis-ai` into `build/.praxis-ai` (gitignored)
+and builds it from source. praxis-ai's own manifests pin the rest of the stack —
+currently core from the [praxis repo](https://github.com/praxis-proxy/praxis)
+(git, branch `main`), which in turn resolves the `praxis-policy-*` crates
+(policy engine) from crates.io; both ship the ratelimit/limitador plugin and its
+host wiring. On top of that, a thin overlay adds `panic="unwind"` plus a
+`policy-experimental-ratelimit` feature passthrough (see
+`build/praxis/apply-experimental-ratelimit-patches.sh`). No vendoring. It writes
 `.env` with `GATEWAY_BIN` (the compiled binary path), then `run-experimental.sh`
 runs that binary on the host.
 
-**Prerequisites (host)**: `git`, a Rust toolchain **>= 1.92** (policy 0.6.0 MSRV),
-and `protobuf-compiler`, `cmake`, `pkg-config`, `libssl-dev` (Limitador's
-tonic/prost graph). The build warns if any are missing.
+**Prerequisites (host)**: `git`, a Rust toolchain **>= 1.96** (local policy MSRV;
+the released policy needs less), and `protobuf-compiler`, `cmake`,
+`pkg-config`, `libssl-dev` (Limitador's tonic/prost graph). The build warns if
+any are missing.
 
 Pin a specific `praxis-ai` revision for a reproducible build, or reuse a checkout:
 
@@ -140,12 +150,15 @@ PRAXIS_AI_DIR=/path/to/ai  ./build/build-experimental.sh    # reuse an existing 
 
 Same gateway as the experimental build, but the policy engine
 (`praxis-policy-*` crates) is compiled from your local policy working tree
-instead of policy v0.6.0 from crates.io — use it to exercise in-development
-policy changes (e.g. the `ratelimit/limitador` plugin) through the real gateway:
+instead of the release praxis-ai's lock resolves — use it to exercise
+in-development policy changes (e.g. the `ratelimit/limitador` plugin) through
+the real gateway:
 
 ```bash
-./build/build-experimental-local-policy.sh   # or: make gateway-local-policy
-make run-experimental && make test
+./build/build-experimental-local-policy.sh   # or: make gateway-local-policy  (~5-10 min)
+make stop-experimental
+make run-experimental
+make test
 ```
 
 The build snapshots your policy tree (default `~/git/praxis-proxy/policy`,
@@ -154,21 +167,40 @@ snapshot's workspace version to the one praxis-ai's lock resolves for
 `praxis-policy` — a `[patch.crates-io]` entry only applies when its version
 satisfies the dependents' requirements, and an unused patch is merely a *warning*
 in cargo (the build guards against it and fails loudly). Your checkout is never
-modified. Policy edits are picked up by re-running the build script (there is no
-live sync); the praxis-ai checkout is shared with the plain experimental build.
+modified.
+
+Iteration notes:
+
+- **Policy edits are picked up only by re-running the build script** (the
+  snapshot is taken at build time; there is no live sync).
+- **A rebuilt binary requires a restart** — `make stop-experimental && make
+  run-experimental`. Rebuilding while the gateway runs is harmless (the running
+  process keeps the old image), but `run-experimental.sh start` refuses to
+  double-start, so stop first.
+- The praxis-ai checkout (`build/.praxis-ai`) is shared with the plain
+  experimental build; each script resets the overlay before building, so the two
+  can be interleaved.
+- The build log is kept at `build/local-policy-build.log`.
 
 ### Switching between builds
 
-The two builds run differently: **basic** is a compose service, **experimental**
-is a host binary. Re-run the matching build script (it rewrites `.env`), then use
-the matching run command:
+The builds run differently: **basic** is a compose service, the **experimental**
+ones are host binaries. Re-run the matching build script (it rewrites `.env`),
+then use the matching run command:
 
 ```bash
-./build/build-experimental.sh && make run-experimental    # experimental (host)
-make stop-experimental                                    # ...then stop it
+# Experimental (host) - also: make stop-experimental to stop it
+./build/build-experimental.sh && make run-experimental
 
-./build/build-basic.sh && make deploy-gateway             # basic (compose)
+# Experimental with a local policy checkout (host)
+./build/build-experimental-local-policy.sh && make run-experimental
+
+# Basic (compose)
+./build/build-basic.sh && make deploy-gateway
 ```
+
+`run-experimental.sh start` refuses to start a second gateway while one is
+running — stop it first (`make stop-experimental`).
 
 > `.env` is generated by the build scripts — don't edit it by hand; see
 > `.env.example` for a description of the variables it contains.
@@ -189,6 +221,40 @@ experimental build enables.)
 ### Ratelimit Plugin (Embedded Limitador)
 
 **Files**: `config/praxis/ratelimit-limitador.yaml` + `ratelimit-policy.yaml`
+
+### Adding and running config examples
+
+All gateway configs live in `config/praxis/`. To add an example, drop a
+`*.yaml` there (plus a policy document next to it if the config has a
+`config_path:` — use a bare sibling filename; the gateway runs **from
+`config/praxis/`**, so relative paths resolve there).
+
+Which config runs depends on the build:
+
+- **Basic (compose)**: `.env`'s `PRAXIS_CONFIG` selects the file that compose
+  bind-mounts as `/etc/praxis/praxis-ai.yaml`. Re-run the build script (or edit
+  `.env`) and `make deploy-gateway`.
+- **Experimental (host)**: `run-experimental.sh` resolves the config as —
+  **`PRAXIS_CONFIG` env override** > `.env`'s `PRAXIS_CONFIG` > the
+  `ratelimit-limitador.yaml` default — and fails fast if the file doesn't exist:
+
+  ```bash
+  PRAXIS_CONFIG=my-example.yaml make run-experimental
+  ```
+
+  Switching configs is restart-only, no rebuild: `make stop-experimental &&
+  PRAXIS_CONFIG=my-example.yaml make run-experimental`.
+
+Caveats:
+
+- The `PRAXIS_CONFIG` override only affects the gateway run. `make test` still
+  dispatches on `.env`'s value and only knows `basic.yaml` and
+  `ratelimit-limitador.yaml` — a new config needs a branch in `test/run-all.sh`
+  (or run its tests manually).
+- Experimental configs that need a policy document should keep the
+  `ratelimit-limitador.yaml` settings for loopback upstreams
+  (`allow_private_upstreams` / `allow_private_endpoints` / `allow_private_idp`)
+  — the supporting services are reached on `127.0.0.1`.
 
 ## JWT Tokens
 
@@ -295,9 +361,23 @@ tail -f gateway-local.log            # experimental (host) gateway, or: make log
 **Experimental build - compile error or overlay anchor missing**:
 
 - The overlay applies anchored edits to a specific `praxis-ai` ref; if upstream shifted, pin a known-good rev: `PRAXIS_AI_REF=<sha> ./build/build-experimental.sh`
-- Toolchain too old: policy 0.6.0 needs Rust **>= 1.92** — `rustup update`
+- Toolchain too old: the local policy checkout needs Rust **>= 1.96** — `rustup update`
 - Missing native deps: install `protobuf-compiler cmake pkg-config libssl-dev`
 - See `build/praxis/apply-experimental-ratelimit-patches.sh` for the overlay detail (panic=unwind + feature passthrough)
+
+**Local-policy build - "[patch.crates-io] was NOT used"**:
+
+- Cargo resolved a `praxis-policy-*` version the snapshot's aligned version
+  doesn't satisfy (e.g. upstream bumped the policy release line). The build
+  fails loudly instead of silently compiling the released policy — see
+  `build/local-policy-build.log`, then re-run the build script (it re-aligns the
+  snapshot from praxis-ai's current lock).
+
+**Local-policy build - "gateway already running"**:
+
+- `make run-experimental` refuses to double-start: `make stop-experimental`
+  first. A rebuild does not restart the running gateway — the running process
+  keeps the old binary until restarted.
 
 ### Runtime Issues
 
@@ -333,14 +413,19 @@ tail -f gateway-local.log            # experimental (host) gateway, or: make log
 
 ### Custom Configuration
 
-Config edits don't require a rebuild — just restart the gateway:
+Config edits and config switching don't require a rebuild — just restart the
+gateway (see [Adding and running config
+examples](#adding-and-running-config-examples) for how config selection works
+per build):
 
-- **Basic (compose)**: the config is mounted from `config/praxis/`. Edit
-  `config/praxis/basic.yaml` (or point `.env`'s `PRAXIS_CONFIG` at a new file),
-  then `make deploy-gateway`.
+- **Basic (compose)**: edit `config/praxis/basic.yaml`, then
+  `make deploy-gateway`.
 - **Experimental (host)**: edit `config/praxis/ratelimit-limitador.yaml` /
   `ratelimit-policy.yaml`, then `make stop-experimental && make run-experimental`.
   No recompile is needed — only the Rust feature/overlay affects the binary.
+- **Experimental, local policy (host)**: config changes as above; **policy-code
+  changes also need a rebuild** — re-run `./build/build-experimental-local-policy.sh`
+  (it re-snapshots `POLICY_DIR`), then restart the gateway.
 
 > `.env` is normally generated by the build scripts; re-running a build script
 > overwrites it.

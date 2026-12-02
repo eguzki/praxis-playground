@@ -9,6 +9,11 @@
 #   ./build/run-experimental.sh stop    # stop the gateway + the deps
 #   ./build/run-experimental.sh status
 #
+# Config selection (start): PRAXIS_CONFIG from the environment wins, then .env
+# (written by the build scripts), then the default ratelimit-limitador.yaml.
+# The file is resolved relative to config/praxis/, e.g.:
+#   PRAXIS_CONFIG=my-example.yaml make run-experimental
+#
 set -euo pipefail
 
 cd "$(dirname "$0")/.."   # repo root
@@ -16,7 +21,7 @@ REPO_ROOT="$PWD"
 
 ENV_FILE="$REPO_ROOT/.env"
 CONFIG_DIR="$REPO_ROOT/config/praxis"
-CONFIG="ratelimit-limitador.yaml"   # bare name; the gateway is run from CONFIG_DIR
+CONFIG_DEFAULT="ratelimit-limitador.yaml"   # bare name; the gateway is run from CONFIG_DIR
 PIDFILE="$REPO_ROOT/.gateway-local.pid"
 LOGFILE="$REPO_ROOT/gateway-local.log"
 DEPS=(inference-sim mock-llm jwt-issuer)   # supporting compose services (NOT the gateway)
@@ -30,9 +35,17 @@ wait_port() { local h="$1" p="$2" n="${3:-30}" i=0; until (exec 3<>"/dev/tcp/$h/
 
 start() {
   [ -f "$ENV_FILE" ] || die "no .env - run ./build/build-experimental.sh first"
+  # Capture any PRAXIS_CONFIG from the calling environment BEFORE .env (written by
+  # the build scripts) overwrites it, so `PRAXIS_CONFIG=x.yaml make run-experimental`
+  # wins over the build's selection.
+  USER_CONFIG="${PRAXIS_CONFIG:-}"
   # shellcheck disable=SC1090
   . "$ENV_FILE"
   [ -n "${GATEWAY_BIN:-}" ] && [ -x "$GATEWAY_BIN" ] || die "GATEWAY_BIN not set/executable in .env - re-run build-experimental.sh"
+
+  # Config selection: env override > .env (PRAXIS_CONFIG) > default.
+  CONFIG="${USER_CONFIG:-${PRAXIS_CONFIG:-$CONFIG_DEFAULT}}"
+  [ -f "$CONFIG_DIR/$CONFIG" ] || die "config not found: $CONFIG_DIR/$CONFIG (PRAXIS_CONFIG=$CONFIG)"
 
   if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     die "gateway already running (pid $(cat "$PIDFILE")); stop it first"
@@ -45,7 +58,7 @@ start() {
   wait_port 127.0.0.1 1080 60 || die "mock-llm not reachable on :1080"
   printf " ok\n"
 
-  step "Starting gateway on the host (from $CONFIG_DIR, so config_path resolves)"
+  step "Starting gateway on the host (from $CONFIG_DIR, config $CONFIG, so config_path resolves)"
   # nohup exec-replaces itself with the gateway, so $! is the gateway's own pid.
   cd "$CONFIG_DIR"
   nohup "$GATEWAY_BIN" -c "$CONFIG" > "$LOGFILE" 2>&1 &

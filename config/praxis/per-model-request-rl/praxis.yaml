@@ -1,0 +1,53 @@
+admin:
+  metrics_address: "0.0.0.0:9901"
+
+listeners:
+  - name: ai
+    address: "0.0.0.0:8080"
+    filter_chains:
+      - main
+
+filter_chains:
+  - name: main
+    filters:
+      - filter: policy
+        # Resolved relative to the gateway's working directory (config/praxis/),
+        # not this file's directory — hence the subdirectory prefix.
+        config_path: per-model-request-rl/policy.yaml
+        # JWKS is fetched from localhost (a private/loopback address).
+        # No body_access: the plugin acts around identity.resolve (pre-body).
+        allow_private_idp: true
+
+      - filter: router
+        routes:
+          - path: "/v1/chat/completions"
+            cluster: openai_backend
+          - path: "/v1/embeddings"
+            cluster: openai_backend
+          - path_prefix: "/v1/models"
+            cluster: openai_backend
+          - path: "/v1/messages"
+            cluster: anthropic_backend
+          - path_prefix: "/v1beta/models/"
+            cluster: gemini_backend
+
+      - filter: access_log
+
+      - filter: load_balancer
+        clusters:
+          - name: openai_backend
+            endpoints:
+              - "127.0.0.1:1080"
+          - name: anthropic_backend
+            endpoints:
+              - "127.0.0.1:1080"
+          - name: gemini_backend
+            endpoints:
+              - "127.0.0.1:1080"
+
+insecure_options:
+  # Loopback upstreams/IdP are private addresses; a real proxy refuses these by
+  # default. Explicit opt-in for a single-machine demo. No `allow_root`: the host
+  # binary runs as your user, not root.
+  allow_private_upstreams: true
+  allow_private_endpoints: true
