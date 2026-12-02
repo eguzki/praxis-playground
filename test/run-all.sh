@@ -5,12 +5,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 source ./lib.sh
 
-PRAXIS_CONFIG="${PRAXIS_CONFIG:-basic.yaml}"
+PRAXIS_CONFIG="${PRAXIS_CONFIG:-config/praxis/basic.yaml}"
 
 log_info "Running tests for configuration: ${PRAXIS_CONFIG}"
 echo
 
-case "${PRAXIS_CONFIG}" in
+# PRAXIS_CONFIG is a path (repo-root-relative or absolute); dispatch on the
+# file name so any directory layout works.
+case "$(basename "${PRAXIS_CONFIG}")" in
   basic.yaml)
     log_info "No tests for the basic build (minimal proxy config); nothing to run."
     ;;

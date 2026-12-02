@@ -49,7 +49,7 @@ services:
     # so point it at the mounted config explicitly (harmless for both images).
     command: ["-c", "/etc/praxis/praxis-ai.yaml"]
     volumes:
-      - ./config/praxis/${PRAXIS_CONFIG:-basic.yaml}:/etc/praxis/praxis-ai.yaml:ro
+      - ./${PRAXIS_CONFIG:-config/praxis/basic.yaml}:/etc/praxis/praxis-ai.yaml:ro
       # Policy config for PPE-based configs (will be empty mount if not set)
       - type: bind
         source: ${PRAXIS_POLICY_CONFIG_PATH:-./config/praxis/basic.yaml}

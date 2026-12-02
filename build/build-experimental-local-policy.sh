@@ -200,7 +200,7 @@ cat > "$REPO_ROOT/.env" <<EOF
 # (branch $POLICY_BRANCH @ $POLICY_COMMIT, snapshot in build/.praxis-policy).
 # The gateway runs on the host; mock-llm + jwt-issuer run in compose.
 GATEWAY_BIN=${GATEWAY_BIN}
-PRAXIS_CONFIG=ratelimit-limitador.yaml
+PRAXIS_CONFIG=config/praxis/ratelimit-limitador.yaml
 RUST_LOG=info
 INFERENCE_SIM_VERSION=v0.1.1
 MOCKSERVER_VERSION=8.0.0

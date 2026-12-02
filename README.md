@@ -224,10 +224,10 @@ experimental build enables.)
 
 ### Adding and running config examples
 
-All gateway configs live in `config/praxis/`. To add an example, drop a
-`*.yaml` there (plus a policy document next to it if the config has a
-`config_path:` — use a bare sibling filename; the gateway runs **from
-`config/praxis/`**, so relative paths resolve there).
+All gateway configs live in `config/praxis/` (a subdirectory is fine). To add
+an example, drop a `*.yaml` there (plus a policy document next to it if the
+config has a `config_path:` — use a bare sibling filename; the gateway runs
+**from the config file's directory**, so relative paths resolve there).
 
 Which config runs depends on the build:
 
@@ -236,21 +236,25 @@ Which config runs depends on the build:
   `.env`) and `make deploy-gateway`.
 - **Experimental (host)**: `run-experimental.sh` resolves the config as —
   **`PRAXIS_CONFIG` env override** > `.env`'s `PRAXIS_CONFIG` > the
-  `ratelimit-limitador.yaml` default — and fails fast if the file doesn't exist:
+  `config/praxis/ratelimit-limitador.yaml` default. The value is a **path**:
+  relative paths resolve against the repo root, absolute paths are used as-is,
+  and the file must exist. The gateway runs from the config file's directory,
+  so a policy document's `config_path` always resolves relative to its own
+  location:
 
   ```bash
-  PRAXIS_CONFIG=my-example.yaml make run-experimental
+  PRAXIS_CONFIG=config/praxis/my-example.yaml make run-experimental
   ```
 
   Switching configs is restart-only, no rebuild: `make stop-experimental &&
-  PRAXIS_CONFIG=my-example.yaml make run-experimental`.
+  PRAXIS_CONFIG=config/praxis/my-example.yaml make run-experimental`.
 
 Caveats:
 
 - The `PRAXIS_CONFIG` override only affects the gateway run. `make test` still
   dispatches on `.env`'s value and only knows `basic.yaml` and
-  `ratelimit-limitador.yaml` — a new config needs a branch in `test/run-all.sh`
-  (or run its tests manually).
+  `ratelimit-limitador.yaml` (by file name, whatever the directory) — a new
+  config needs a branch in `test/run-all.sh` (or run its tests manually).
 - Experimental configs that need a policy document should keep the
   `ratelimit-limitador.yaml` settings for loopback upstreams
   (`allow_private_upstreams` / `allow_private_endpoints` / `allow_private_idp`)

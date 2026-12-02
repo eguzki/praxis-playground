@@ -30,7 +30,7 @@ cat > .env <<EOF
 # BASIC build: released, prebuilt gateway running a minimal proxy config
 # (only filters present in the released image; token rate limiting is gated out).
 GATEWAY_IMAGE=${LOCAL_IMAGE}
-PRAXIS_CONFIG=basic.yaml
+PRAXIS_CONFIG=config/praxis/basic.yaml
 # basic.yaml has no policy document; mount the same file as a harmless
 # placeholder so the compose bind mount always resolves.
 PRAXIS_POLICY_CONFIG_PATH=./config/praxis/basic.yaml

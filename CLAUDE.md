@@ -79,7 +79,7 @@ A plain host build — no Docker image for the gateway. Steps:
    a `policy-experimental-ratelimit` feature passthrough — no vendoring.
 4. `cargo build --release --features full,experimental-ratelimit --bin praxis-ai`.
 5. Write `.env` with `GATEWAY_BIN` (path to the compiled binary) and
-   `PRAXIS_CONFIG=ratelimit-limitador.yaml`.
+   `PRAXIS_CONFIG=config/praxis/ratelimit-limitador.yaml`.
 
 ### Experimental build with a local policy — `build/build-experimental-local-policy.sh`
 
@@ -114,11 +114,13 @@ Notes:
 
 - `start`: `docker compose up -d inference-sim mock-llm jwt-issuer` (supporting
   services only), health-checks them, then runs `$GATEWAY_BIN` on the host **from
-  `config/praxis/`** (so the policy `config_path` resolves), backgrounded with
-  `.gateway-local.pid` + `gateway-local.log`, and waits on `:9901/healthy`.
-  Config selection: `PRAXIS_CONFIG` env override > `.env`'s `PRAXIS_CONFIG` >
-  `ratelimit-limitador.yaml` default; the file must exist in `config/praxis/`
-  (`PRAXIS_CONFIG=my-example.yaml make run-experimental`).
+  the config file's directory** (so the policy `config_path` resolves as a
+  sibling), backgrounded with `.gateway-local.pid` + `gateway-local.log`, and
+  waits on `:9901/healthy`. Config selection: `PRAXIS_CONFIG` env override >
+  `.env`'s `PRAXIS_CONFIG` > the `config/praxis/ratelimit-limitador.yaml`
+  default. `PRAXIS_CONFIG` is a **path**: relative resolves against the repo
+  root, absolute is used as-is, the file must exist
+  (`PRAXIS_CONFIG=config/praxis/my-example.yaml make run-experimental`).
 - `stop`: kills the pidfile process and `docker compose stop`s the supporting services.
 
 ### Experimental-Ratelimit Build Process
@@ -227,7 +229,8 @@ ignores.
 
 ### Running Tests
 
-`make test` dispatches on the active `PRAXIS_CONFIG`:
+`make test` dispatches on the active `PRAXIS_CONFIG` (a repo-root-relative or
+absolute path; dispatch is on the file name):
 - `basic.yaml` → no tests (minimal proxy)
 - `ratelimit-limitador.yaml` → `test/test-ratelimit-limitador.sh` (M1 + M5)
 

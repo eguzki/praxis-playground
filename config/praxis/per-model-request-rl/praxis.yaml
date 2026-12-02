@@ -11,9 +11,7 @@ filter_chains:
   - name: main
     filters:
       - filter: policy
-        # Resolved relative to the gateway's working directory (config/praxis/),
-        # not this file's directory — hence the subdirectory prefix.
-        config_path: per-model-request-rl/policy.yaml
+        config_path: policy.yaml
         # JWKS is fetched from localhost (a private/loopback address).
         # No body_access: the plugin acts around identity.resolve (pre-body).
         allow_private_idp: true

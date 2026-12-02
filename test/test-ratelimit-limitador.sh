@@ -74,7 +74,7 @@ echo ""
 # Check gateway is healthy
 if ! curl -sf "${PRAXIS_METRICS_URL}/healthy" > /dev/null 2>&1; then
   log_error "Gateway not healthy at ${PRAXIS_METRICS_URL}/healthy"
-  log_info "Start with: PRAXIS_CONFIG=ratelimit-limitador.yaml make setup"
+  log_info "Start with: PRAXIS_CONFIG=config/praxis/ratelimit-limitador.yaml make setup"
   exit 1
 fi
 

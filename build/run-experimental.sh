@@ -10,9 +10,12 @@
 #   ./build/run-experimental.sh status
 #
 # Config selection (start): PRAXIS_CONFIG from the environment wins, then .env
-# (written by the build scripts), then the default ratelimit-limitador.yaml.
-# The file is resolved relative to config/praxis/, e.g.:
-#   PRAXIS_CONFIG=my-example.yaml make run-experimental
+# (written by the build scripts), then the default. The value is a PATH to the
+# gateway config file: relative paths resolve against the repo root, absolute
+# paths are used as-is; the file must exist. The gateway runs from the config
+# file's directory, so sibling references (the policy filter's `config_path`)
+# resolve next to the config file, whatever directory it sits in. E.g.:
+#   PRAXIS_CONFIG=config/praxis/my-example.yaml make run-experimental
 #
 set -euo pipefail
 
@@ -20,8 +23,7 @@ cd "$(dirname "$0")/.."   # repo root
 REPO_ROOT="$PWD"
 
 ENV_FILE="$REPO_ROOT/.env"
-CONFIG_DIR="$REPO_ROOT/config/praxis"
-CONFIG_DEFAULT="ratelimit-limitador.yaml"   # bare name; the gateway is run from CONFIG_DIR
+CONFIG_DEFAULT="config/praxis/ratelimit-limitador.yaml"   # repo-root-relative path
 PIDFILE="$REPO_ROOT/.gateway-local.pid"
 LOGFILE="$REPO_ROOT/gateway-local.log"
 DEPS=(inference-sim mock-llm jwt-issuer)   # supporting compose services (NOT the gateway)
@@ -44,8 +46,20 @@ start() {
   [ -n "${GATEWAY_BIN:-}" ] && [ -x "$GATEWAY_BIN" ] || die "GATEWAY_BIN not set/executable in .env - re-run build-experimental.sh"
 
   # Config selection: env override > .env (PRAXIS_CONFIG) > default.
+  # PRAXIS_CONFIG is a path to the gateway config file: relative paths
+  # resolve against the repo root, absolute paths are used as-is. The file
+  # must exist.
   CONFIG="${USER_CONFIG:-${PRAXIS_CONFIG:-$CONFIG_DEFAULT}}"
-  [ -f "$CONFIG_DIR/$CONFIG" ] || die "config not found: $CONFIG_DIR/$CONFIG (PRAXIS_CONFIG=$CONFIG)"
+  case "$CONFIG" in
+    /*) CONFIG_FILE="$CONFIG" ;;
+    *)  CONFIG_FILE="$REPO_ROOT/$CONFIG" ;;
+  esac
+  [ -f "$CONFIG_FILE" ] || die "praxis config not found: $CONFIG_FILE (PRAXIS_CONFIG=$CONFIG; relative paths resolve against the repo root, e.g. config/praxis/<name>.yaml)"
+  # Run from the config file's directory so sibling references (the policy
+  # filter's `config_path`, the config watcher) resolve next to the config
+  # file, whatever directory it sits in.
+  CONFIG_RUN_DIR="$(cd "$(dirname "$CONFIG_FILE")" && pwd)"
+  CONFIG_NAME="$(basename "$CONFIG_FILE")"
 
   if [ -f "$PIDFILE" ] && kill -0 "$(cat "$PIDFILE")" 2>/dev/null; then
     die "gateway already running (pid $(cat "$PIDFILE")); stop it first"
@@ -58,10 +72,10 @@ start() {
   wait_port 127.0.0.1 1080 60 || die "mock-llm not reachable on :1080"
   printf " ok\n"
 
-  step "Starting gateway on the host (from $CONFIG_DIR, config $CONFIG, so config_path resolves)"
+  step "Starting gateway on the host (from $CONFIG_RUN_DIR, config $CONFIG_NAME, so config_path resolves)"
   # nohup exec-replaces itself with the gateway, so $! is the gateway's own pid.
-  cd "$CONFIG_DIR"
-  nohup "$GATEWAY_BIN" -c "$CONFIG" > "$LOGFILE" 2>&1 &
+  cd "$CONFIG_RUN_DIR"
+  nohup "$GATEWAY_BIN" -c "$CONFIG_NAME" > "$LOGFILE" 2>&1 &
   echo $! > "$PIDFILE"
   cd "$REPO_ROOT"
   printf "  waiting for gateway health (%s)..." "$METRICS_URL"
