@@ -51,6 +51,9 @@ for t in protoc cmake pkg-config; do command -v "$t" >/dev/null 2>&1 || missing=
 # --- Resolve the praxis-ai checkout ------------------------------------------
 step "Resolving praxis-ai (${PRAXIS_AI_REPO} @ ${PRAXIS_AI_REF})"
 if [ -d "$PRAXIS_AI_DIR/.git" ]; then
+  # Discard the previous build's overlay edits + lock updates so switching to
+  # the fetched ref can't conflict; the overlay re-applies cleanly afterwards.
+  git -C "$PRAXIS_AI_DIR" checkout -- Cargo.toml server/Cargo.toml filters/Cargo.toml Cargo.lock 2>/dev/null || true
   git -C "$PRAXIS_AI_DIR" fetch --depth 1 origin "$PRAXIS_AI_REF"
   git -C "$PRAXIS_AI_DIR" checkout -q FETCH_HEAD
   printf "  reused %s\n" "$PRAXIS_AI_DIR"

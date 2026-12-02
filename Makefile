@@ -1,4 +1,4 @@
-.PHONY: help setup clean gateway gateway-basic gateway-experimental deploy-gateway up down logs logs-experimental jwt-tokens test run-experimental stop-experimental
+.PHONY: help setup clean gateway gateway-basic gateway-experimental gateway-local-policy deploy-gateway up down logs logs-experimental jwt-tokens test run-experimental stop-experimental
 
 help: ## Show this help message
 	@echo 'Usage: make [target]'
@@ -17,6 +17,9 @@ gateway-basic: ## Build BASIC gateway (pull released image, minimal proxy config
 
 gateway-experimental: ## Build EXPERIMENTAL gateway on the HOST (compile experimental-ratelimit)
 	@./build/build-experimental.sh
+
+gateway-local-policy: ## Build EXPERIMENTAL gateway with a LOCAL policy checkout (patch)
+	@./build/build-experimental-local-policy.sh
 
 run-experimental: ## Start host experimental gateway + supporting compose services
 	@./build/run-experimental.sh start

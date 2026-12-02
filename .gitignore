@@ -13,8 +13,9 @@ jwt/tokens/
 # Build artifacts
 build/praxis/.cache/
 
-# Local host build+run (build-experimental-local.sh)
+# Local host build+run (experimental builds)
 build/.praxis-ai/
+build/.praxis-policy/
 .gateway-local.pid
 
 # Logs

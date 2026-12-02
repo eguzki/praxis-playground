@@ -79,13 +79,14 @@ and are reachable from the host on the ports shown.
 
 ## Building the Gateway
 
-There are exactly **two builds**. Each has its own standalone build script that
+There are **three builds**. Each has its own standalone build script that
 writes the matching runtime config into `.env`. Pick one, then run and test.
 
 | Build | Script | How it's built | Runs as | Runtime config |
 |-------|--------|----------------|---------|----------------|
 | **Basic** (default) | `./build/build-basic.sh` | Pulls the **released, prebuilt image** at a pinned tag — no local compile | Compose service (`make deploy-gateway`) | `basic.yaml` (minimal proxy, only filters in the release) |
 | **Experimental** | `./build/build-experimental.sh` | **Compiles from source on the host** with `experimental-ratelimit` | Host binary (`make run-experimental`) | `ratelimit-limitador.yaml` + `ratelimit-policy.yaml` |
+| **Experimental, local policy** | `./build/build-experimental-local-policy.sh` | As experimental, but the `praxis-policy-*` crates are compiled from a **local policy checkout** via `[patch.crates-io]` | Host binary (`make run-experimental`) | `ratelimit-limitador.yaml` + `ratelimit-policy.yaml` |
 
 ### Basic build (released gateway)
 
@@ -134,6 +135,27 @@ Pin a specific `praxis-ai` revision for a reproducible build, or reuse a checkou
 PRAXIS_AI_REF=<sha|branch> ./build/build-experimental.sh    # pin a praxis-ai rev
 PRAXIS_AI_DIR=/path/to/ai  ./build/build-experimental.sh    # reuse an existing checkout
 ```
+
+### Experimental build with a local policy checkout
+
+Same gateway as the experimental build, but the policy engine
+(`praxis-policy-*` crates) is compiled from your local policy working tree
+instead of policy v0.6.0 from crates.io — use it to exercise in-development
+policy changes (e.g. the `ratelimit/limitador` plugin) through the real gateway:
+
+```bash
+./build/build-experimental-local-policy.sh   # or: make gateway-local-policy
+make run-experimental && make test
+```
+
+The build snapshots your policy tree (default `~/git/praxis-proxy/policy`,
+override with `POLICY_DIR=...`) into `build/.praxis-policy` and aligns the
+snapshot's workspace version to the one praxis-ai's lock resolves for
+`praxis-policy` — a `[patch.crates-io]` entry only applies when its version
+satisfies the dependents' requirements, and an unused patch is merely a *warning*
+in cargo (the build guards against it and fails loudly). Your checkout is never
+modified. Policy edits are picked up by re-running the build script (there is no
+live sync); the praxis-ai checkout is shared with the plain experimental build.
 
 ### Switching between builds
 

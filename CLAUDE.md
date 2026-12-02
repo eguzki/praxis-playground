@@ -3,13 +3,14 @@
 A playground for building and testing the Praxis AI gateway's rate-limiting
 features. Supporting services run in Docker Compose. The gateway runs either as a
 released image **in compose** (basic build) or as a **host-compiled binary**
-(experimental build).
+(experimental build, optionally with a **local policy checkout** patched in).
 
 ## Project Purpose
 
-Playground for building and running the Praxis AI gateway in two forms (released
-image vs. source-compiled `experimental-ratelimit`) and exercising the experimental
-request-count rate limiting plugin.
+Playground for building and running the Praxis AI gateway in three forms (released
+image vs. source-compiled `experimental-ratelimit` vs. the same with a local
+policy-engine checkout patched in) and exercising the experimental request-count
+rate limiting plugin.
 
 > **Note**: token-based rate limiting (`token_rate_limit`, the M1-M7 criteria) is
 > **not available in any build here** — the filter is gated behind the
@@ -19,7 +20,7 @@ request-count rate limiting plugin.
 
 ## Architecture
 
-**Two builds**, each with its own standalone build script (the single source of
+**Three builds**, each with its own standalone build script (the single source of
 truth for versions/features — there are no generic feature/source knobs):
 - **Basic** — `./build/build-basic.sh` pulls the released prebuilt image
   (`ghcr.io/praxis-proxy/ai:0.9`, pinned in the script), runs `basic.yaml` (a
@@ -32,6 +33,11 @@ truth for versions/features — there are no generic feature/source knobs):
   `ratelimit-limitador.yaml` + `ratelimit-policy.yaml`. Builds praxis-ai main,
   which pins core v0.8.0 (-> policy v0.6.0) from crates.io — no vendoring. A thin
   overlay only adds `panic="unwind"` + a feature passthrough (~5-10 min).
+- **Experimental, local policy** — `./build/build-experimental-local-policy.sh`:
+  the experimental build with the `praxis-policy-*` crates compiled from a **local
+  policy checkout** (default `~/git/praxis-proxy/policy`, override `POLICY_DIR`)
+  instead of policy v0.6.0 from crates.io. Runs exactly like the experimental
+  build (`run-experimental.sh`, same configs).
 
 The **basic** build retags the released image (`praxis-gateway:basic`) and writes
 `.env` with `GATEWAY_IMAGE` / `PRAXIS_CONFIG` / `PRAXIS_POLICY_CONFIG_PATH`;
@@ -75,6 +81,35 @@ A plain host build — no Docker image for the gateway. Steps:
 5. Write `.env` with `GATEWAY_BIN` (path to the compiled binary) and
    `PRAXIS_CONFIG=ratelimit-limitador.yaml`.
 
+### Experimental build with a local policy — `build/build-experimental-local-policy.sh`
+
+Same host build as `build-experimental.sh`, plus a policy swap. Steps beyond the
+experimental build:
+
+3a. Snapshot the local policy tree (`POLICY_DIR`, default
+    `~/git/praxis-proxy/policy`, uncommitted changes included) into
+    `build/.praxis-policy` (gitignored) — the user's checkout is never modified.
+3b. Align the snapshot's workspace version to the version praxis-ai's Cargo.lock
+    resolves for `praxis-policy` (crates.io release). `[patch.crates-io]` only
+    applies when the patched version satisfies the dependents' requirements, and
+    an unused patch is only a WARNING in cargo — the build greps the cargo log
+    for "was not used in the crate graph" and fails loudly if the patch did not
+    apply (otherwise you'd silently run the released policy, not your branch).
+3c. Append `[patch.crates-io]` to praxis-ai's root Cargo.toml for the 7 crates in
+    the gateway graph: `praxis-policy{,-core,-orchestration,-apl-core,-apl-cmf,
+    -apl-runtime,-builtins}`. The core filter crate (however praxis-ai pins it —
+    currently the praxis git repo, branch main) is then compiled against the
+    local tree.
+
+Notes:
+- The snapshot is taken at build time — policy edits require re-running the
+  script (no live sync).
+- The praxis-ai checkout (`build/.praxis-ai`) is shared with the plain
+  experimental build; both scripts reset the overlay files before building, so
+  the two builds can be interleaved.
+- `run-experimental.sh` / `make test` work unchanged (`.env` selects
+  `GATEWAY_BIN` as usual).
+
 ### Running it — `build/run-experimental.sh {start|stop|status}`
 
 - `start`: `docker compose up -d inference-sim mock-llm jwt-issuer` (supporting
@@ -106,14 +141,18 @@ Cargo.toml with the two things still missing there:
    limiter, so it must be opted in. Added at both ai layers (filters + server),
    forwarding to `praxis-filter/policy-experimental-ratelimit`.
 
-### Source Specification (experimental build only)
+### Source Specification (experimental builds only)
 
-`PRAXIS_AI_REF` controls the `praxis-ai` ref the experimental build checks out
-(default `main`; a branch or commit SHA); it pins core v0.8.0 / policy v0.6.0
-transitively via its own crates.io version deps. `PRAXIS_AI_DIR` reuses an existing
+`PRAXIS_AI_REF` controls the `praxis-ai` ref the experimental builds check out
+(default `main`; a branch or commit SHA); they pin core v0.8.0 / policy v0.6.0
+transitively via their own crates.io version deps. `PRAXIS_AI_DIR` reuses an existing
 checkout instead of cloning. For a reproducible demo build, pin `PRAXIS_AI_REF` to a
 specific commit. The basic build has no source spec — it pulls a prebuilt image by
 tag (`AI_IMAGE`).
+
+The local-policy build additionally takes `POLICY_DIR` (default
+`~/git/praxis-proxy/policy`): the policy-engine working tree to compile into the
+gateway. Its branch/commit is recorded in `.env`.
 
 ## Configuration
 
@@ -234,8 +273,8 @@ supporting services are up (`./build/run-experimental.sh status`).
 
 ### Switching Between Builds
 
-The two builds run differently — basic is a compose service, experimental is a host
-binary:
+The builds run differently — basic is a compose service, the experimental ones are
+host binaries:
 
 ```bash
 # Experimental-ratelimit (host binary)
@@ -243,6 +282,10 @@ binary:
 make run-experimental           # start deps (compose) + the host gateway
 make test
 make stop-experimental
+
+# Experimental-ratelimit with a LOCAL policy checkout (host binary)
+./build/build-experimental-local-policy.sh   # or: make gateway-local-policy
+make run-experimental && make test           # same run/test path as above
 
 # Basic (released image, minimal proxy, in compose)
 ./build/build-basic.sh          # or: make gateway-basic
@@ -256,6 +299,9 @@ make deploy-gateway
 - **Experimental (host)**: edit `config/praxis/ratelimit-limitador.yaml` /
   `ratelimit-policy.yaml`, then `make stop-experimental && make run-experimental`
   (no recompile needed).
+- **Experimental, local policy (host)**: config changes as above; **policy-code
+  changes need a rebuild** — re-run `./build/build-experimental-local-policy.sh`
+  (it re-snapshots `POLICY_DIR`), then `make stop-experimental && make run-experimental`.
 
 ### Pinning different sources
 
@@ -293,6 +339,7 @@ praxis-playground/
 ├── build/
 │   ├── build-basic.sh          # BASIC build: pull released image (compose)
 │   ├── build-experimental.sh   # EXPERIMENTAL build: host cargo build
+│   ├── build-experimental-local-policy.sh # EXPERIMENTAL + local policy checkout (patch)
 │   ├── run-experimental.sh     # start|stop|status the host experimental gateway
 │   ├── praxis/
 │   │   └── apply-experimental-ratelimit-patches.sh # Thin overlay (panic=unwind + feature)
@@ -324,6 +371,7 @@ make setup                 # Full setup (jwt-tokens + basic gateway + deploy)
 make jwt-tokens            # Generate JWT tokens and JWKS
 make gateway-basic         # Build BASIC gateway (pull released image)
 make gateway-experimental  # Build EXPERIMENTAL gateway on the HOST (cargo build)
+make gateway-local-policy  # Build EXPERIMENTAL gateway with a LOCAL policy checkout
 make run-experimental      # Start host experimental gateway + supporting services
 make stop-experimental     # Stop host experimental gateway + supporting services
 make gateway               # Alias for gateway-basic
